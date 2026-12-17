@@ -1,0 +1,1391 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>残像三目並べ（フェード三目並べ）</title>
+  <!-- Tailwind CSS -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <!-- Tone.js for procedural sound effects -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+  <!-- Google Fonts: Inter & Noto Sans JP -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@500;700;800&family=Noto+Sans+JP:wght@500;700;900&display=swap" rel="stylesheet" />
+
+  <style>
+    :root {
+      --bg-dark: #090d16;
+      --panel-dark: rgba(17, 24, 39, 0.85);
+      --border-subtle: rgba(148, 163, 184, 0.16);
+      --accent-x: #38bdf8;
+      --accent-x-glow: rgba(56, 189, 248, 0.45);
+      --accent-o: #fb7185;
+      --accent-o-glow: rgba(251, 113, 133, 0.45);
+      --accent-win: #facc15;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    body {
+      font-family: 'Inter', 'Noto Sans JP', sans-serif;
+      background-color: var(--bg-dark);
+      background-image:
+        radial-gradient(circle at 18% 15%, rgba(56, 189, 248, 0.12), transparent 42%),
+        radial-gradient(circle at 82% 85%, rgba(251, 113, 133, 0.12), transparent 42%),
+        linear-gradient(180deg, #070b12 0%, #0d1322 100%);
+      color: #f8fafc;
+      min-height: 100dvh;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      overflow-x: hidden;
+    }
+
+    /* 次に消える予定のコマ（3つ置いた状態で一番古いコマ）の残像・点滅演出 */
+    @keyframes fadeWarningPulse {
+      0%, 100% {
+        opacity: 0.34;
+        transform: scale(0.92);
+        filter: grayscale(25%) drop-shadow(0 0 2px transparent);
+      }
+      50% {
+        opacity: 0.72;
+        transform: scale(0.98);
+        filter: grayscale(0%) drop-shadow(0 0 10px var(--warn-color, rgba(250, 204, 21, 0.55)));
+      }
+    }
+
+    @keyframes piecePopIn {
+      0% {
+        opacity: 0;
+        transform: scale(0.35) rotate(-12deg);
+      }
+      70% {
+        opacity: 1;
+        transform: scale(1.08) rotate(3deg);
+      }
+      100% {
+        opacity: 1;
+        transform: scale(1) rotate(0deg);
+      }
+    }
+
+    @keyframes pieceVanish {
+      0% {
+        opacity: 0.65;
+        transform: scale(1);
+      }
+      100% {
+        opacity: 0;
+        transform: scale(0.25);
+      }
+    }
+
+    @keyframes winLinePulse {
+      0%, 100% {
+        box-shadow: 0 0 16px rgba(250, 204, 21, 0.45), inset 0 0 12px rgba(250, 204, 21, 0.25);
+      }
+      50% {
+        box-shadow: 0 0 28px rgba(250, 204, 21, 0.8), inset 0 0 18px rgba(250, 204, 21, 0.4);
+      }
+    }
+
+    .piece-pop {
+      animation: piecePopIn 0.28s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+    }
+
+    .piece-vanishing {
+      animation: pieceVanish 0.26s ease-out forwards;
+    }
+
+    .piece-fading-warning {
+      animation: fadeWarningPulse 1.35s ease-in-out infinite;
+    }
+
+    .winning-cell {
+      border-color: rgba(250, 204, 21, 0.9) !important;
+      background: linear-gradient(145deg, rgba(250, 204, 21, 0.2), rgba(30, 41, 59, 0.85)) !important;
+      animation: winLinePulse 1.4s ease-in-out infinite;
+    }
+
+    .glass-card {
+      background: var(--panel-dark);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border: 1px solid var(--border-subtle);
+      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+    }
+
+    .game-btn {
+      transition: transform 0.14s ease, box-shadow 0.18s ease, background-color 0.18s ease, border-color 0.18s ease;
+    }
+
+    .game-btn:active:not(:disabled) {
+      transform: scale(0.96);
+    }
+
+    .cell-btn {
+      position: relative;
+      background: linear-gradient(145deg, rgba(30, 41, 59, 0.78), rgba(15, 23, 42, 0.92));
+      border: 1px solid rgba(148, 163, 184, 0.18);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 6px 16px rgba(0, 0, 0, 0.32);
+      transition: transform 0.14s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .cell-btn.playable:hover,
+    .cell-btn.playable:focus-visible {
+      border-color: rgba(248, 250, 252, 0.45);
+      background: linear-gradient(145deg, rgba(51, 65, 85, 0.85), rgba(30, 41, 59, 0.95));
+      transform: translateY(-2px);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 10px 22px rgba(0, 0, 0, 0.42);
+      outline: none;
+    }
+
+    .cell-btn.playable:active {
+      transform: scale(0.96);
+    }
+  </style>
+</head>
+<body class="p-3 sm:p-5 select-none">
+  <main class="w-full max-w-xl mx-auto flex flex-col gap-3.5 sm:gap-4">
+    <!-- ヘッダー＆サウンド切り替え -->
+    <header class="glass-card rounded-2xl px-4 py-3 sm:px-5 sm:py-3.5 flex items-center justify-between gap-3">
+      <div>
+        <div class="flex items-center gap-2">
+          <span class="inline-flex items-center justify-center w-2.5 h-2.5 rounded-full bg-sky-400 shadow-[0_0_10px_#38bdf8]"></span>
+          <h1 class="text-lg sm:text-2xl font-extrabold tracking-tight text-white">
+            残像三目並べ
+          </h1>
+          <span class="text-[11px] sm:text-xs font-bold px-2 py-0.5 rounded-full bg-amber-400/15 text-amber-300 border border-amber-400/30">
+            FADE 3×3
+          </span>
+        </div>
+        <p class="text-xs text-slate-400 mt-0.5">
+          盤上は各3個まで・4個目で最古のコマが消滅
+        </p>
+      </div>
+
+      <div class="flex items-center gap-2">
+        <button
+          id="btnRuleModal"
+          type="button"
+          class="game-btn px-3 py-2 rounded-xl text-xs font-bold bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-600/50"
+          aria-label="ルール説明を開く"
+        >
+          ルール
+        </button>
+        <button
+          id="btnSoundToggle"
+          type="button"
+          class="game-btn p-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-slate-200 border border-slate-600/50"
+          aria-label="効果音のオン・オフ"
+          title="効果音オン/オフ"
+        >
+          <svg id="soundOnIcon" class="w-4 h-4 text-sky-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <svg id="soundOffIcon" class="w-4 h-4 text-slate-500 hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <line x1="23" y1="9" x2="17" y2="15"></line>
+            <line x1="17" y1="9" x2="23" y2="15"></line>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- 対戦モード・先攻/後攻・AI強さ設定バー -->
+    <section class="glass-card rounded-2xl p-3 sm:p-3.5 flex flex-col gap-2.5" aria-label="対戦設定">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <!-- モード選択 -->
+        <div class="inline-flex rounded-xl bg-slate-900/90 p-1 border border-slate-700/60" role="group" aria-label="対戦モード">
+          <button
+            id="modeAiBtn"
+            type="button"
+            class="game-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-sky-500 text-slate-950 shadow"
+          >
+            AI対戦
+          </button>
+          <button
+            id="modePvpBtn"
+            type="button"
+            class="game-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-300 hover:text-white"
+          >
+            2人対戦
+          </button>
+        </div>
+
+        <!-- AI対戦時の先攻/後攻指定 -->
+        <div id="turnOrderGroup" class="flex items-center gap-1.5">
+          <span class="text-xs text-slate-400 font-medium mr-0.5">あなた:</span>
+          <div class="inline-flex rounded-xl bg-slate-900/90 p-1 border border-slate-700/60" role="group" aria-label="先攻後攻選択">
+            <button
+              id="orderFirstBtn"
+              type="button"
+              class="game-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-400 text-slate-950 shadow"
+            >
+              先攻 (×)
+            </button>
+            <button
+              id="orderSecondBtn"
+              type="button"
+              class="game-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white"
+            >
+              後攻 (○)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- AI難易度とリセットボタン -->
+      <div class="flex items-center justify-between gap-2 pt-1 border-t border-slate-800/80">
+        <div id="aiDifficultyRow" class="flex items-center gap-1.5">
+          <span class="text-xs text-slate-400">AI思考:</span>
+          <button
+            id="diffSmartBtn"
+            type="button"
+            class="game-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/25 text-indigo-300 border border-indigo-400/40"
+          >
+            タクティカル
+          </button>
+          <button
+            id="diffCasualBtn"
+            type="button"
+            class="game-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 border border-transparent"
+          >
+            カジュアル
+          </button>
+        </div>
+
+        <button
+          id="btnResetMatch"
+          type="button"
+          class="game-btn ml-auto px-3 py-1.5 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-600/50 flex items-center gap-1.5"
+        >
+          <svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path>
+            <path d="M3 3v5h5"></path>
+          </svg>
+          <span>新しい対局</span>
+        </button>
+      </div>
+    </section>
+
+    <!-- スコア＆現在の盤上コマ数ステータス -->
+    <section class="grid grid-cols-3 gap-2 sm:gap-3" aria-label="スコアと盤上コマ状況">
+      <!-- X (先攻) カード -->
+      <div id="cardX" class="glass-card rounded-2xl p-2.5 sm:p-3 border-2 border-sky-400/70 transition-all duration-200">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-xs font-bold text-sky-400 truncate" id="labelX">先攻 × (あなた)</span>
+          <span class="text-sm sm:text-base font-extrabold text-white" id="scoreX">0</span>
+        </div>
+        <div class="mt-2 flex items-center justify-between">
+          <span class="text-[11px] text-slate-400">盤上</span>
+          <div class="flex items-center gap-1" id="pipsX" aria-label="Xの盤上コマ数"></div>
+        </div>
+      </div>
+
+      <!-- ターン・状態バナー -->
+      <div class="glass-card rounded-2xl p-2.5 sm:p-3 flex flex-col items-center justify-center text-center">
+        <span class="text-[10px] uppercase tracking-wider text-slate-400 font-semibold">TURN <span id="turnCountDisplay">1</span></span>
+        <div id="statusBadge" class="mt-1 text-xs sm:text-sm font-extrabold text-sky-300 leading-tight">
+          あなたの番 (×)
+        </div>
+        <div id="subStatusText" class="mt-0.5 text-[10px] sm:text-[11px] text-slate-400 leading-tight">
+          空きマスを選択
+        </div>
+      </div>
+
+      <!-- O (後攻) カード -->
+      <div id="cardO" class="glass-card rounded-2xl p-2.5 sm:p-3 border border-slate-700/60 transition-all duration-200">
+        <div class="flex items-center justify-between gap-1">
+          <span class="text-xs font-bold text-rose-400 truncate" id="labelO">後攻 ○ (AI)</span>
+          <span class="text-sm sm:text-base font-extrabold text-white" id="scoreO">0</span>
+        </div>
+        <div class="mt-2 flex items-center justify-between">
+          <span class="text-[11px] text-slate-400">盤上</span>
+          <div class="flex items-center gap-1" id="pipsO" aria-label="Oの盤上コマ数"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3x3 盤面エリア -->
+    <section class="glass-card rounded-3xl p-3.5 sm:p-5 flex flex-col items-center" aria-label="三目並べ盤面">
+      <div
+        id="boardGrid"
+        class="w-full max-w-[390px] aspect-square grid grid-cols-3 grid-rows-3 gap-2.5 sm:gap-3.5"
+        role="grid"
+        aria-label="3かける3のゲーム盤"
+      >
+        <!-- JSで9マスを生成 -->
+      </div>
+
+      <!-- 残像・消滅インジケーター凡例 -->
+      <div class="w-full max-w-[390px] mt-3.5 pt-3 border-t border-slate-800/90 flex flex-wrap items-center justify-between gap-2 text-[11px] sm:text-xs text-slate-400">
+        <div class="flex items-center gap-1.5">
+          <span class="inline-block w-3 h-3 rounded-full border border-amber-300/80 bg-amber-400/25 animate-pulse"></span>
+          <span>点滅中のコマ＝次の自分の手で消滅</span>
+        </div>
+        <div id="vanishPreviewText" class="font-semibold text-amber-300/90">
+          3個置いた状態で4個目を置くと最古のコマが消えます
+        </div>
+      </div>
+    </section>
+
+    <!-- 勝敗・メッセージバナー -->
+    <section id="resultBanner" class="glass-card rounded-2xl p-3.5 sm:p-4 border border-amber-400/40 bg-slate-900/95 hidden" aria-live="polite">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div id="resultTitle" class="text-base sm:text-lg font-extrabold text-amber-300"></div>
+          <div id="resultDetail" class="text-xs sm:text-sm text-slate-300 mt-0.5"></div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button
+            id="btnNextRound"
+            type="button"
+            class="game-btn px-4 py-2 rounded-xl text-xs sm:text-sm font-extrabold bg-amber-400 hover:bg-amber-300 text-slate-950 shadow-lg"
+          >
+            次のラウンドへ
+          </button>
+          <button
+            id="btnResetScores"
+            type="button"
+            class="game-btn px-3 py-2 rounded-xl text-xs font-bold bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-600/50"
+          >
+            スコア初期化
+          </button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ルール解説モーダル -->
+  <div id="ruleModal" class="fixed inset-0 z-50 bg-black/75 backdrop-blur-sm hidden items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="ruleModalTitle">
+    <div class="glass-card rounded-2xl max-w-md w-full p-5 sm:p-6 border border-slate-700/80 flex flex-col gap-4">
+      <div class="flex items-center justify-between">
+        <h2 id="ruleModalTitle" class="text-lg font-extrabold text-white">残像三目並べ（フェード三目並べ）のルール</h2>
+        <button id="btnCloseRule" type="button" class="game-btn p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800" aria-label="閉じる">
+          <svg class="w-5 h-5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <ul class="space-y-2.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
+        <li class="flex gap-2">
+          <span class="font-extrabold text-sky-400">1.</span>
+          <span>3×3の盤面に交互に自分のコマを1つ置きます。持ち駒は無制限ですが、<strong>盤上に残せる自分のコマは最大3個まで</strong>です。</span>
+        </li>
+        <li class="flex gap-2">
+          <span class="font-extrabold text-amber-300">2.</span>
+          <span>すでに自分のコマが3つある状態で4つ目を置くと、<strong>一番最初に置いた自分のコマが消滅</strong>します（消える予定のコマは点滅・半透明で表示されます）。</span>
+        </li>
+        <li class="flex gap-2">
+          <span class="font-extrabold text-emerald-400">3.</span>
+          <span><strong>消滅処理のあとに</strong>、縦・横・斜めのいずれかに自分のコマが3つ並んだら勝ちです！</span>
+        </li>
+        <li class="flex gap-2">
+          <span class="font-extrabold text-rose-400">4.</span>
+          <span>「攻撃のために置いたら守りの古いコマが消える」ジレンマが特徴で、引き分けになりにくく最後まで逆転が起きやすいルールです。</span>
+        </li>
+      </ul>
+
+      <button id="btnGotItRule" type="button" class="game-btn w-full py-2.5 rounded-xl text-sm font-extrabold bg-sky-400 hover:bg-sky-300 text-slate-950">
+        わかった！
+      </button>
+    </div>
+  </div>
+
+  <script>
+    /**
+     * 残像三目並べ（フェード三目並べ）
+     * アーキテクチャ設計：
+     * - 状態管理 (state): 盤面、各プレイヤーの配置履歴キュー(FIFO)、ターン、モード、先攻/後攻、AI難易度、スコア、勝敗状態
+     * - ルールエンジン: 4個目配置時の最古コマ消滅処理、消滅後の3並び判定、勝利ライン特定
+     * - AIエンジン:
+     *     - カジュアル: 勝ち手があれば優先し、それ以外はランダム/適度な手
+     *     - タクティカル: 1手先の消滅を含めた勝ち手・相手の勝ち手ブロック・残像ジレンマ評価を行う探索型AI
+     * - UIレンダリング & 効果音(Tone.js): 点滅警告表示、消滅アニメーション、先攻後攻切り替え、AI先攻時の1手目自動配置
+     */
+
+    // 勝利判定の8ライン（縦3・横3・斜め2）
+    const WIN_LINES = [
+      [0, 1, 2],
+      [3, 4, 5],
+      [6, 7, 8],
+      [0, 3, 6],
+      [1, 4, 7],
+      [2, 5, 8],
+      [0, 4, 8],
+      [2, 4, 6],
+    ];
+
+    const MAX_PIECES_PER_PLAYER = 3;
+
+    // アプリケーション状態
+    const state = {
+      mode: 'ai', // 'ai' | 'pvp'
+      humanSide: 'X', // AI対戦時の人間側の陣営 ('X' = 先攻, 'O' = 後攻)
+      aiDifficulty: 'smart', // 'smart' | 'casual'
+      currentTurn: 'X', // 'X' (先攻) | 'O' (後攻)
+      turnNumber: 1,
+      // 各プレイヤーのコマ配置順キュー（先頭が最も古いコマ）
+      queues: {
+        X: [], // インデックス(0..8)の配列、最大長3
+        O: [],
+      },
+      winner: null, // 'X' | 'O' | null
+      winningLine: null, // 勝利した3マスの配列 [a, b, c]
+      lastPlacedIndex: null,
+      lastVanishedIndex: null,
+      scores: {
+        X: 0,
+        O: 0,
+      },
+      isAiThinking: false,
+      soundEnabled: true,
+      aiTimerId: null,
+      vanishAnimTimerId: null,
+    };
+
+    // DOM要素キャッシュ
+    const dom = {
+      boardGrid: document.getElementById('boardGrid'),
+      modeAiBtn: document.getElementById('modeAiBtn'),
+      modePvpBtn: document.getElementById('modePvpBtn'),
+      turnOrderGroup: document.getElementById('turnOrderGroup'),
+      orderFirstBtn: document.getElementById('orderFirstBtn'),
+      orderSecondBtn: document.getElementById('orderSecondBtn'),
+      aiDifficultyRow: document.getElementById('aiDifficultyRow'),
+      diffSmartBtn: document.getElementById('diffSmartBtn'),
+      diffCasualBtn: document.getElementById('diffCasualBtn'),
+      btnResetMatch: document.getElementById('btnResetMatch'),
+      btnRuleModal: document.getElementById('btnRuleModal'),
+      ruleModal: document.getElementById('ruleModal'),
+      btnCloseRule: document.getElementById('btnCloseRule'),
+      btnGotItRule: document.getElementById('btnGotItRule'),
+      btnSoundToggle: document.getElementById('btnSoundToggle'),
+      soundOnIcon: document.getElementById('soundOnIcon'),
+      soundOffIcon: document.getElementById('soundOffIcon'),
+      cardX: document.getElementById('cardX'),
+      cardO: document.getElementById('cardO'),
+      labelX: document.getElementById('labelX'),
+      labelO: document.getElementById('labelO'),
+      scoreX: document.getElementById('scoreX'),
+      scoreO: document.getElementById('scoreO'),
+      pipsX: document.getElementById('pipsX'),
+      pipsO: document.getElementById('pipsO'),
+      turnCountDisplay: document.getElementById('turnCountDisplay'),
+      statusBadge: document.getElementById('statusBadge'),
+      subStatusText: document.getElementById('subStatusText'),
+      vanishPreviewText: document.getElementById('vanishPreviewText'),
+      resultBanner: document.getElementById('resultBanner'),
+      resultTitle: document.getElementById('resultTitle'),
+      resultDetail: document.getElementById('resultDetail'),
+      btnNextRound: document.getElementById('btnNextRound'),
+      btnResetScores: document.getElementById('btnResetScores'),
+    };
+
+    // 効果音コントローラー（Tone.js利用、外部音源不使用）
+    const soundFX = {
+      placeSynth: null,
+      vanishSynth: null,
+      winSynth: null,
+      initialized: false,
+
+      async ensureInit() {
+        if (!state.soundEnabled || typeof Tone === 'undefined') return;
+        try {
+          if (!this.initialized) {
+            await Tone.start();
+            this.placeSynth = new Tone.Synth({
+              oscillator: { type: 'triangle' },
+              envelope: { attack: 0.005, decay: 0.09, sustain: 0, release: 0.08 },
+              volume: -10,
+            }).toDestination();
+
+            this.vanishSynth = new Tone.MembraneSynth({
+              pitchDecay: 0.04,
+              octaves: 2,
+              oscillator: { type: 'sine' },
+              envelope: { attack: 0.005, decay: 0.14, sustain: 0, release: 0.1 },
+              volume: -14,
+            }).toDestination();
+
+            this.winSynth = new Tone.PolySynth(Tone.Synth, {
+              oscillator: { type: 'triangle' },
+              envelope: { attack: 0.01, decay: 0.18, sustain: 0.1, release: 0.35 },
+              volume: -9,
+            }).toDestination();
+
+            this.initialized = true;
+          }
+          if (Tone.context.state !== 'running') {
+            await Tone.context.resume();
+          }
+        } catch (err) {
+          // ブラウザ制限等で音声初期化に失敗してもゲーム進行を止めない
+        }
+      },
+
+      async playPlace(player) {
+        if (!state.soundEnabled) return;
+        await this.ensureInit();
+        if (!this.placeSynth) return;
+        try {
+          const note = player === 'X' ? 'C5' : 'E5';
+          this.placeSynth.triggerAttackRelease(note, '16n');
+        } catch (_) {}
+      },
+
+      async playVanish() {
+        if (!state.soundEnabled) return;
+        await this.ensureInit();
+        if (!this.vanishSynth) return;
+        try {
+          this.vanishSynth.triggerAttackRelease('G2', '16n', '+0.03');
+        } catch (_) {}
+      },
+
+      async playWin() {
+        if (!state.soundEnabled) return;
+        await this.ensureInit();
+        if (!this.winSynth) return;
+        try {
+          const now = Tone.now();
+          this.winSynth.triggerAttackRelease(['C5', 'E5', 'G5'], '8n', now + 0.05);
+          this.winSynth.triggerAttackRelease(['D5', 'F#5', 'A5', 'C6'], '4n', now + 0.22);
+        } catch (_) {}
+      },
+    };
+
+    /**
+     * 現在のキュー状態から3x3盤面配列を生成する
+     * @param {{X: number[], O: number[]}} queues
+     * @returns {(string|null)[]} 長さ9の配列 ('X' | 'O' | null)
+     */
+    function buildBoardFromQueues(queues) {
+      const board = Array(9).fill(null);
+      for (const idx of queues.X) {
+        board[idx] = 'X';
+      }
+      for (const idx of queues.O) {
+        board[idx] = 'O';
+      }
+      return board;
+    }
+
+    /**
+     * 勝利ラインをチェックする
+     * @param {(string|null)[]} board
+     * @returns {{winner: string, line: number[]}|null}
+     */
+    function checkWinnerOnBoard(board) {
+      for (const line of WIN_LINES) {
+        const [a, b, c] = line;
+        if (board[a] && board[a] === board[b] && board[a] === board[c]) {
+          return { winner: board[a], line };
+        }
+      }
+      return null;
+    }
+
+    /**
+     * 指定プレイヤーが指定マスにコマを置いたときの次状態（消滅処理込み）を計算する
+     * 純粋関数として実装し、UI更新とAI探索の両方から利用する
+     * @param {{X: number[], O: number[]}} queues
+     * @param {'X'|'O'} player
+     * @param {number} cellIndex (0..8)
+     */
+    function simulateMove(queues, player, cellIndex) {
+      const nextQueues = {
+        X: [...queues.X],
+        O: [...queues.O],
+      };
+
+      const board = buildBoardFromQueues(nextQueues);
+      if (cellIndex < 0 || cellIndex > 8 || board[cellIndex] !== null) {
+        return null; // 不正な手
+      }
+
+      let vanishedIndex = null;
+      const playerQueue = nextQueues[player];
+
+      // すでに3個ある状態で4つ目を置く場合、一番最初に置いたコマ（先頭）が消滅する
+      if (playerQueue.length >= MAX_PIECES_PER_PLAYER) {
+        vanishedIndex = playerQueue.shift();
+      }
+
+      playerQueue.push(cellIndex);
+
+      // 消滅処理のあとの盤面で勝敗判定を行う
+      const nextBoard = buildBoardFromQueues(nextQueues);
+      const winResult = checkWinnerOnBoard(nextBoard);
+
+      return {
+        nextQueues,
+        nextBoard,
+        vanishedIndex,
+        winner: winResult ? winResult.winner : null,
+        winningLine: winResult ? winResult.line : null,
+      };
+    }
+
+    /**
+     * AIの陣営を取得する
+     * @returns {'X'|'O'}
+     */
+    function getAiSide() {
+      return state.humanSide === 'X' ? 'O' : 'X';
+    }
+
+    /**
+     * 現在の手番がAIかどうかを判定する
+     * @returns {boolean}
+     */
+    function isAiTurn() {
+      return state.mode === 'ai' && !state.winner && state.currentTurn === getAiSide();
+    }
+
+    /**
+     * 盤面評価スコアを計算する（AI用）
+     * 正の値がAIに有利、負の値が人間に有利
+     */
+    function evaluatePosition(queues, aiSide) {
+      const humanSide = aiSide === 'X' ? 'O' : 'X';
+      const board = buildBoardFromQueues(queues);
+      const win = checkWinnerOnBoard(board);
+
+      if (win) {
+        return win.winner === aiSide ? 10000 : -10000;
+      }
+
+      let score = 0;
+
+      // 中央マス(4)や角マス(0,2,6,8)の機動性評価
+      const centerOwner = board[4];
+      if (centerOwner === aiSide) score += 18;
+      else if (centerOwner === humanSide) score -= 18;
+
+      for (const corner of [0, 2, 6, 8]) {
+        if (board[corner] === aiSide) score += 8;
+        else if (board[corner] === humanSide) score -= 8;
+      }
+
+      // 各ラインのリーチ・脅威評価
+      for (const line of WIN_LINES) {
+        let aiCount = 0;
+        let huCount = 0;
+        let emptyCount = 0;
+
+        for (const idx of line) {
+          if (board[idx] === aiSide) aiCount++;
+          else if (board[idx] === humanSide) huCount++;
+          else emptyCount++;
+        }
+
+        if (aiCount === 2 && emptyCount === 1) score += 65;
+        if (huCount === 2 && emptyCount === 1) score -= 75;
+        if (aiCount === 1 && emptyCount === 2) score += 10;
+        if (huCount === 1 && emptyCount === 2) score -= 10;
+      }
+
+      // 「次に消える予定のコマ」がリーチや重要ラインを支えている場合のペナルティ/ボーナス
+      const aiFadingIdx = queues[aiSide].length >= MAX_PIECES_PER_PLAYER ? queues[aiSide][0] : null;
+      const huFadingIdx = queues[humanSide].length >= MAX_PIECES_PER_PLAYER ? queues[humanSide][0] : null;
+
+      if (aiFadingIdx !== null) {
+        // 次の自分の手で消えるコマがライン構成に関わっているなら、消えた後の守備薄に注意
+        const relatedLines = WIN_LINES.filter((l) => l.includes(aiFadingIdx));
+        for (const line of relatedLines) {
+          const huInLine = line.filter((i) => board[i] === humanSide).length;
+          const emptyInLine = line.filter((i) => board[i] === null).length;
+          if (huInLine === 1 && emptyInLine === 1) {
+            score -= 16; // 消えると相手がリーチをかけやすくなる
+          }
+        }
+      }
+
+      if (huFadingIdx !== null) {
+        const relatedLines = WIN_LINES.filter((l) => l.includes(huFadingIdx));
+        for (const line of relatedLines) {
+          const huInLine = line.filter((i) => board[i] === humanSide).length;
+          if (huInLine === 2) {
+            score += 22; // 相手のリーチコマがもうすぐ消えるチャンス
+          }
+        }
+      }
+
+      return score;
+    }
+
+    /**
+     * ミニマックス探索（残像消滅ルールを考慮した2手先読み）
+     */
+    function minimax(queues, depth, isMaximizing, aiSide, alpha, beta) {
+      const board = buildBoardFromQueues(queues);
+      const win = checkWinnerOnBoard(board);
+      if (win) {
+        if (win.winner === aiSide) return 10000 + depth * 50;
+        return -10000 - depth * 50;
+      }
+      if (depth === 0) {
+        return evaluatePosition(queues, aiSide);
+      }
+
+      const humanSide = aiSide === 'X' ? 'O' : 'X';
+      const activePlayer = isMaximizing ? aiSide : humanSide;
+      const emptyCells = [];
+      for (let i = 0; i < 9; i++) {
+        if (board[i] === null) emptyCells.push(i);
+      }
+
+      if (isMaximizing) {
+        let bestVal = -Infinity;
+        for (const cell of emptyCells) {
+          const sim = simulateMove(queues, activePlayer, cell);
+          if (!sim) continue;
+          const val = minimax(sim.nextQueues, depth - 1, false, aiSide, alpha, beta);
+          bestVal = Math.max(bestVal, val);
+          alpha = Math.max(alpha, bestVal);
+          if (beta <= alpha) break;
+        }
+        return bestVal;
+      } else {
+        let bestVal = Infinity;
+        for (const cell of emptyCells) {
+          const sim = simulateMove(queues, activePlayer, cell);
+          if (!sim) continue;
+          const val = minimax(sim.nextQueues, depth - 1, true, aiSide, alpha, beta);
+          bestVal = Math.min(bestVal, val);
+          beta = Math.min(beta, bestVal);
+          if (beta <= alpha) break;
+        }
+        return bestVal;
+      }
+    }
+
+    /**
+     * AIが置く最適なマスを決定する
+     * @returns {number|null}
+     */
+    function chooseAiMove() {
+      const aiSide = getAiSide();
+      const humanSide = aiSide === 'X' ? 'O' : 'X';
+      const board = buildBoardFromQueues(state.queues);
+      const emptyCells = [];
+      for (let i = 0; i < 9; i++) {
+        if (board[i] === null) emptyCells.push(i);
+      }
+      if (emptyCells.length === 0) return null;
+
+      // 盤面が空（AIが先攻1手目）の場合、中央または角から自然な初手を選ぶ
+      if (emptyCells.length === 9) {
+        const openers = [4, 0, 2, 6, 8];
+        return openers[Math.floor(Math.random() * openers.length)];
+      }
+
+      // 1. 即座に勝てる手があれば最優先で選ぶ
+      for (const cell of emptyCells) {
+        const sim = simulateMove(state.queues, aiSide, cell);
+        if (sim && sim.winner === aiSide) {
+          return cell;
+        }
+      }
+
+      // カジュアルモードの場合：相手が即勝ちできる手があれば高確率で防ぎ、それ以外は少しランダム性を混ぜる
+      if (state.aiDifficulty === 'casual') {
+        const urgentBlocks = [];
+        for (const cell of emptyCells) {
+          const huSim = simulateMove(state.queues, humanSide, cell);
+          if (huSim && huSim.winner === humanSide) {
+            urgentBlocks.push(cell);
+          }
+        }
+        if (urgentBlocks.length > 0 && Math.random() < 0.72) {
+          return urgentBlocks[Math.floor(Math.random() * urgentBlocks.length)];
+        }
+        return emptyCells[Math.floor(Math.random() * emptyCells.length)];
+      }
+
+      // タクティカルモード：ミニマックス（深さ3）で各手を評価
+      let bestScore = -Infinity;
+      let bestMoves = [];
+
+      for (const cell of emptyCells) {
+        const sim = simulateMove(state.queues, aiSide, cell);
+        if (!sim) continue;
+
+        let score = minimax(sim.nextQueues, 3, false, aiSide, -Infinity, Infinity);
+        // わずかなランダム性を加えて毎回同じ展開になりすぎないようにする
+        score += (Math.random() - 0.5) * 3.5;
+
+        if (score > bestScore + 0.01) {
+          bestScore = score;
+          bestMoves = [cell];
+        } else if (Math.abs(score - bestScore) <= 0.01) {
+          bestMoves.push(cell);
+        }
+      }
+
+      return bestMoves[Math.floor(Math.random() * bestMoves.length)];
+    }
+
+    /**
+     * コマSVGを生成する
+     * @param {'X'|'O'} player
+     * @param {boolean} isFadingNext 次の自分の手で消える予定のコマか
+     * @param {boolean} isVanishingNow 今まさに消滅アニメーション中のコマか
+     */
+    function createPieceElement(player, isFadingNext = false, isVanishingNow = false) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'w-full h-full flex items-center justify-center pointer-events-none relative';
+
+      if (isVanishingNow) {
+        wrapper.classList.add('piece-vanishing');
+      } else if (isFadingNext) {
+        wrapper.classList.add('piece-fading-warning');
+        wrapper.style.setProperty('--warn-color', player === 'X' ? 'rgba(56, 189, 248, 0.65)' : 'rgba(251, 113, 133, 0.65)');
+      } else {
+        wrapper.classList.add('piece-pop');
+      }
+
+      const svgNS = 'http://www.w3.org/2000/svg';
+      const svg = document.createElementNS(svgNS, 'svg');
+      svg.setAttribute('viewBox', '0 0 100 100');
+      svg.className = 'w-[62%] h-[62%] overflow-visible';
+
+      if (player === 'X') {
+        svg.style.filter = 'drop-shadow(0 0 10px rgba(56, 189, 248, 0.45))';
+        const line1 = document.createElementNS(svgNS, 'line');
+        line1.setAttribute('x1', '22');
+        line1.setAttribute('y1', '22');
+        line1.setAttribute('x2', '78');
+        line1.setAttribute('y2', '78');
+        line1.setAttribute('stroke', '#38bdf8');
+        line1.setAttribute('stroke-width', '14');
+        line1.setAttribute('stroke-linecap', 'round');
+
+        const line2 = document.createElementNS(svgNS, 'line');
+        line2.setAttribute('x1', '78');
+        line2.setAttribute('y1', '22');
+        line2.setAttribute('x2', '22');
+        line2.setAttribute('y2', '78');
+        line2.setAttribute('stroke', '#38bdf8');
+        line2.setAttribute('stroke-width', '14');
+        line2.setAttribute('stroke-linecap', 'round');
+
+        svg.appendChild(line1);
+        svg.appendChild(line2);
+      } else {
+        svg.style.filter = 'drop-shadow(0 0 10px rgba(251, 113, 133, 0.45))';
+        const circle = document.createElementNS(svgNS, 'circle');
+        circle.setAttribute('cx', '50');
+        circle.setAttribute('cy', '50');
+        circle.setAttribute('r', '31');
+        circle.setAttribute('fill', 'none');
+        circle.setAttribute('stroke', '#fb7185');
+        circle.setAttribute('stroke-width', '14');
+        circle.setAttribute('stroke-linecap', 'round');
+
+        svg.appendChild(circle);
+      }
+
+      wrapper.appendChild(svg);
+
+      // 消滅予定バッジ（小さく「消滅」アイコンを表示）
+      if (isFadingNext && !isVanishingNow) {
+        const badge = document.createElement('span');
+        badge.className = 'absolute -bottom-0.5 right-0.5 text-[9px] font-extrabold px-1.5 py-0.2 rounded-full bg-amber-400/90 text-slate-950 shadow';
+        badge.textContent = '消滅';
+        wrapper.appendChild(badge);
+      }
+
+      return wrapper;
+    }
+
+    /**
+     * 盤上コマ数のピップ（3つ分）を描画する
+     */
+    function renderPips(container, queue, colorClass) {
+      container.innerHTML = '';
+      for (let i = 0; i < MAX_PIECES_PER_PLAYER; i++) {
+        const dot = document.createElement('span');
+        const hasPiece = i < queue.length;
+        const isOldestWarning = hasPiece && queue.length === MAX_PIECES_PER_PLAYER && i === 0;
+
+        dot.className = 'w-2.5 h-2.5 rounded-full transition-all duration-200 ';
+        if (!hasPiece) {
+          dot.className += 'bg-slate-700/80 border border-slate-600/60';
+        } else if (isOldestWarning) {
+          dot.className += `${colorClass} opacity-45 ring-1 ring-amber-300 animate-pulse`;
+        } else {
+          dot.className += `${colorClass} shadow-[0_0_6px_currentColor]`;
+        }
+        container.appendChild(dot);
+      }
+    }
+
+    /**
+     * プレイヤーラベルやコントロール状態を更新する
+     */
+    function updateControlsAndLabels() {
+      // モードボタンの見た目
+      if (state.mode === 'ai') {
+        dom.modeAiBtn.className = 'game-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-sky-500 text-slate-950 shadow';
+        dom.modePvpBtn.className = 'game-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-300 hover:text-white';
+        dom.turnOrderGroup.classList.remove('hidden');
+        dom.aiDifficultyRow.classList.remove('hidden');
+      } else {
+        dom.modePvpBtn.className = 'game-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold bg-sky-500 text-slate-950 shadow';
+        dom.modeAiBtn.className = 'game-btn px-3 py-1.5 rounded-lg text-xs sm:text-sm font-bold text-slate-300 hover:text-white';
+        dom.turnOrderGroup.classList.add('hidden');
+        dom.aiDifficultyRow.classList.add('hidden');
+      }
+
+      // 先攻後攻ボタンの見た目
+      if (state.humanSide === 'X') {
+        dom.orderFirstBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-400 text-slate-950 shadow';
+        dom.orderSecondBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+      } else {
+        dom.orderSecondBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-400 text-slate-950 shadow';
+        dom.orderFirstBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-300 hover:text-white';
+      }
+
+      // AI難易度ボタンの見た目
+      if (state.aiDifficulty === 'smart') {
+        dom.diffSmartBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/25 text-indigo-300 border border-indigo-400/40';
+        dom.diffCasualBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-slate-200 border border-transparent';
+      } else {
+        dom.diffCasualBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold bg-indigo-500/25 text-indigo-300 border border-indigo-400/40';
+        dom.diffSmartBtn.className = 'game-btn px-2.5 py-1 rounded-lg text-xs font-bold text-slate-400 hover:text-white border border-transparent';
+      }
+
+      // 陣営ラベルの更新
+      if (state.mode === 'ai') {
+        dom.labelX.textContent = state.humanSide === 'X' ? '先攻 × (あなた)' : '先攻 × (AI)';
+        dom.labelO.textContent = state.humanSide === 'O' ? '後攻 ○ (あなた)' : '後攻 ○ (AI)';
+      } else {
+        dom.labelX.textContent = '先攻 × (P1)';
+        dom.labelO.textContent = '後攻 ○ (P2)';
+      }
+
+      dom.scoreX.textContent = String(state.scores.X);
+      dom.scoreO.textContent = String(state.scores.O);
+      dom.turnCountDisplay.textContent = String(state.turnNumber);
+
+      renderPips(dom.pipsX, state.queues.X, 'bg-sky-400 text-sky-400');
+      renderPips(dom.pipsO, state.queues.O, 'bg-rose-400 text-rose-400');
+
+      // アクティブターンのカード強調
+      const isXTurn = !state.winner && state.currentTurn === 'X';
+      const isOTurn = !state.winner && state.currentTurn === 'O';
+
+      dom.cardX.className = `glass-card rounded-2xl p-2.5 sm:p-3 transition-all duration-200 ${
+        isXTurn
+          ? 'border-2 border-sky-400 shadow-[0_0_20px_rgba(56,189,248,0.22)]'
+          : 'border border-slate-700/60 opacity-80'
+      }`;
+
+      dom.cardO.className = `glass-card rounded-2xl p-2.5 sm:p-3 transition-all duration-200 ${
+        isOTurn
+          ? 'border-2 border-rose-400 shadow-[0_0_20px_rgba(251,113,133,0.22)]'
+          : 'border border-slate-700/60 opacity-80'
+      }`;
+
+      // ステータス表示
+      if (state.winner) {
+        const winMark = state.winner === 'X' ? '×' : '○';
+        dom.statusBadge.className = 'mt-1 text-xs sm:text-sm font-extrabold text-amber-300 leading-tight';
+        dom.statusBadge.textContent = `${winMark} の勝利！`;
+        dom.subStatusText.textContent = '3つ並び達成';
+      } else if (state.isAiThinking) {
+        dom.statusBadge.className = 'mt-1 text-xs sm:text-sm font-extrabold text-amber-300 leading-tight animate-pulse';
+        dom.statusBadge.textContent = 'AI思考中...';
+        dom.subStatusText.textContent = '最善手を探索中';
+      } else {
+        const mark = state.currentTurn === 'X' ? '×' : '○';
+        const colorText = state.currentTurn === 'X' ? 'text-sky-300' : 'text-rose-300';
+        dom.statusBadge.className = `mt-1 text-xs sm:text-sm font-extrabold ${colorText} leading-tight`;
+
+        if (state.mode === 'ai') {
+          const isHuman = state.currentTurn === state.humanSide;
+          dom.statusBadge.textContent = isHuman ? `あなたの番 (${mark})` : `AIの番 (${mark})`;
+        } else {
+          dom.statusBadge.textContent = `${mark} の番`;
+        }
+
+        const willVanish = state.queues[state.currentTurn].length >= MAX_PIECES_PER_PLAYER;
+        dom.subStatusText.textContent = willVanish ? '※4個目：最古が消滅' : '空きマスを選択';
+      }
+
+      // 下部消滅プレビュー文言
+      const activeQueue = state.queues[state.currentTurn];
+      if (!state.winner && activeQueue.length >= MAX_PIECES_PER_PLAYER) {
+        const oldestIdx = activeQueue[0];
+        const row = Math.floor(oldestIdx / 3) + 1;
+        const col = (oldestIdx % 3) + 1;
+        dom.vanishPreviewText.textContent = `次の一手で (${row}, ${col}) の ${state.currentTurn === 'X' ? '×' : '○'} が消滅します！`;
+        dom.vanishPreviewText.className = 'font-bold text-amber-300';
+      } else {
+        dom.vanishPreviewText.textContent = '3個置いた状態で4個目を置くと最古のコマが消えます';
+        dom.vanishPreviewText.className = 'font-semibold text-amber-300/80';
+      }
+    }
+
+    /**
+     * 3x3盤面DOM全体を描画する
+     */
+    function renderBoard() {
+      const board = buildBoardFromQueues(state.queues);
+      const canHumanClick = !state.winner && !state.isAiThinking && (state.mode === 'pvp' || state.currentTurn === state.humanSide);
+
+      // それぞれの陣営で「次に自分の手で消える予定のコマ（キュー先頭）」を特定
+      const nextFadingByPlayer = {
+        X: state.queues.X.length >= MAX_PIECES_PER_PLAYER ? state.queues.X[0] : null,
+        O: state.queues.O.length >= MAX_PIECES_PER_PLAYER ? state.queues.O[0] : null,
+      };
+
+      const existingButtons = dom.boardGrid.querySelectorAll('button[data-index]');
+      const needCreate = existingButtons.length !== 9;
+
+      if (needCreate) {
+        dom.boardGrid.innerHTML = '';
+      }
+
+      for (let i = 0; i < 9; i++) {
+        let cellBtn = needCreate ? document.createElement('button') : existingButtons[i];
+        if (needCreate) {
+          cellBtn.type = 'button';
+          cellBtn.dataset.index = String(i);
+          cellBtn.setAttribute('role', 'gridcell');
+          cellBtn.addEventListener('click', () => handleCellClick(i));
+          dom.boardGrid.appendChild(cellBtn);
+        }
+
+        const owner = board[i];
+        const isPlayable = owner === null && canHumanClick;
+        const isWinningCell = Array.isArray(state.winningLine) && state.winningLine.includes(i);
+        const isLastPlaced = state.lastPlacedIndex === i && owner !== null;
+        const isVanishingNow = state.lastVanishedIndex === i && owner === null;
+
+        let classes = 'cell-btn rounded-2xl flex items-center justify-center ';
+        if (isPlayable) {
+          classes += 'playable cursor-pointer ';
+        } else {
+          classes += 'cursor-default ';
+        }
+        if (isWinningCell) {
+          classes += 'winning-cell ';
+        } else if (isLastPlaced) {
+          classes += owner === 'X' ? 'ring-2 ring-sky-400/50 ' : 'ring-2 ring-rose-400/50 ';
+        }
+
+        cellBtn.className = classes.trim();
+        cellBtn.disabled = !isPlayable;
+
+        const row = Math.floor(i / 3) + 1;
+        const col = (i % 3) + 1;
+        const ownerLabel = owner === 'X' ? 'コマ×' : owner === 'O' ? 'コマ○' : '空きマス';
+        cellBtn.setAttribute('aria-label', `${row}行${col}列：${ownerLabel}`);
+
+        cellBtn.innerHTML = '';
+        if (owner) {
+          // 勝敗確定後は点滅警告を解除して見やすくする
+          const isFadingNext = !state.winner && nextFadingByPlayer[owner] === i;
+          cellBtn.appendChild(createPieceElement(owner, isFadingNext, false));
+        } else if (isVanishingNow) {
+          // 直前に消滅したマスの残像フェードアウト演出
+          const prevOwner = state.currentTurn; // 直前に手番が移る前のプレイヤーのコマが消えた
+          cellBtn.appendChild(createPieceElement(prevOwner, false, true));
+        }
+      }
+    }
+
+    /**
+     * 勝敗バナーの表示更新
+     */
+    function renderResultBanner() {
+      if (!state.winner) {
+        dom.resultBanner.classList.add('hidden');
+        return;
+      }
+
+      dom.resultBanner.classList.remove('hidden');
+      const winMark = state.winner === 'X' ? '×' : '○';
+
+      if (state.mode === 'ai') {
+        const humanWon = state.winner === state.humanSide;
+        dom.resultTitle.textContent = humanWon
+          ? `あなたの勝利！（${winMark} が3並び）`
+          : `AIの勝利！（${winMark} が3並び）`;
+        dom.resultDetail.textContent = humanWon
+          ? '残像の消滅タイミングを巧みに操り、見事ラインを完成させました！'
+          : '最古コマの消滅を活かしたAIの一手が決まりました。次のラウンドに挑戦しましょう！';
+      } else {
+        dom.resultTitle.textContent = `プレイヤー ${winMark} の勝利！`;
+        dom.resultDetail.textContent = '消滅処理のあとに縦・横・斜めのいずれかに3つ並びました。';
+      }
+    }
+
+    /**
+     * 全体のUIを再描画する
+     */
+    function renderAll() {
+      updateControlsAndLabels();
+      renderBoard();
+      renderResultBanner();
+    }
+
+    /**
+     * 保留中のタイマーをクリアする
+     */
+    function clearPendingTimers() {
+      if (state.aiTimerId !== null) {
+        clearTimeout(state.aiTimerId);
+        state.aiTimerId = null;
+      }
+      if (state.vanishAnimTimerId !== null) {
+        clearTimeout(state.vanishAnimTimerId);
+        state.vanishAnimTimerId = null;
+      }
+    }
+
+    /**
+     * ラウンドをリセットして開始する（スコアは維持）
+     * AI先攻の場合は1手目を自動で盤面に配置する
+     */
+    function startNewRound() {
+      clearPendingTimers();
+
+      state.queues = { X: [], O: [] };
+      state.currentTurn = 'X'; // 先攻は常に 'X'
+      state.turnNumber = 1;
+      state.winner = null;
+      state.winningLine = null;
+      state.lastPlacedIndex = null;
+      state.lastVanishedIndex = null;
+      state.isAiThinking = false;
+
+      renderAll();
+
+      // AIが先攻（humanSide === 'O'）の場合、1手目を盤面に打つ
+      if (isAiTurn()) {
+        scheduleAiTurn(420);
+      }
+    }
+
+    /**
+     * 指定マスに手番プレイヤーのコマを配置し、消滅・勝敗判定・手番交代を行う
+     * @param {number} cellIndex
+     */
+    async function commitMove(cellIndex) {
+      if (state.winner) return;
+
+      const activePlayer = state.currentTurn;
+      const sim = simulateMove(state.queues, activePlayer, cellIndex);
+      if (!sim) return;
+
+      if (state.vanishAnimTimerId !== null) {
+        clearTimeout(state.vanishAnimTimerId);
+        state.vanishAnimTimerId = null;
+      }
+
+      state.queues = sim.nextQueues;
+      state.lastPlacedIndex = cellIndex;
+      state.lastVanishedIndex = sim.vanishedIndex;
+
+      // 効果音再生
+      await soundFX.playPlace(activePlayer);
+      if (sim.vanishedIndex !== null) {
+        await soundFX.playVanish();
+      }
+
+      // 勝敗判定
+      if (sim.winner) {
+        state.winner = sim.winner;
+        state.winningLine = sim.winningLine;
+        state.scores[sim.winner] += 1;
+        state.isAiThinking = false;
+        renderAll();
+        await soundFX.playWin();
+        return;
+      }
+
+      // 手番交代とターン数更新
+      state.currentTurn = activePlayer === 'X' ? 'O' : 'X';
+      state.turnNumber += 1;
+      renderAll();
+
+      // 消滅アニメーション残像を一定時間後にクリア
+      if (sim.vanishedIndex !== null) {
+        state.vanishAnimTimerId = setTimeout(() => {
+          state.lastVanishedIndex = null;
+          renderBoard();
+        }, 320);
+      }
+
+      // 次がAIの手番なら思考スケジュールを組む
+      if (isAiTurn()) {
+        scheduleAiTurn(480);
+      }
+    }
+
+    /**
+     * AIのターンを実行予約する
+     * @param {number} delayMs
+     */
+    function scheduleAiTurn(delayMs = 450) {
+      if (!isAiTurn()) return;
+      state.isAiThinking = true;
+      renderAll();
+
+      state.aiTimerId = setTimeout(() => {
+        state.aiTimerId = null;
+        if (!isAiTurn()) {
+          state.isAiThinking = false;
+          renderAll();
+          return;
+        }
+        const aiCell = chooseAiMove();
+        state.isAiThinking = false;
+        if (aiCell !== null) {
+          commitMove(aiCell);
+        } else {
+          renderAll();
+        }
+      }, delayMs);
+    }
+
+    /**
+     * ユーザーが盤面マスをクリック/タップしたときのハンドラ
+     * @param {number} cellIndex
+     */
+    function handleCellClick(cellIndex) {
+      if (state.winner || state.isAiThinking) return;
+      if (state.mode === 'ai' && state.currentTurn !== state.humanSide) return;
+
+      const board = buildBoardFromQueues(state.queues);
+      if (board[cellIndex] !== null) return;
+
+      commitMove(cellIndex);
+    }
+
+    /**
+     * モード変更 ('ai' | 'pvp')
+     */
+    function setGameMode(newMode) {
+      if (state.mode === newMode) return;
+      state.mode = newMode;
+      state.scores = { X: 0, O: 0 };
+      startNewRound();
+    }
+
+    /**
+     * AI対戦時の先攻/後攻変更 ('X' = 先攻, 'O' = 後攻)
+     */
+    function setHumanSide(side) {
+      if (state.humanSide === side) return;
+      state.humanSide = side;
+      state.scores = { X: 0, O: 0 };
+      startNewRound();
+    }
+
+    /**
+     * AI思考レベル変更 ('smart' | 'casual')
+     */
+    function setAiDifficulty(diff) {
+      if (state.aiDifficulty === diff) return;
+      state.aiDifficulty = diff;
+      renderAll();
+    }
+
+    /**
+     * ルールモーダルの開閉
+     */
+    function toggleRuleModal(open) {
+      if (open) {
+        dom.ruleModal.classList.remove('hidden');
+        dom.ruleModal.classList.add('flex');
+      } else {
+        dom.ruleModal.classList.add('hidden');
+        dom.ruleModal.classList.remove('flex');
+      }
+    }
+
+    /**
+     * 効果音オン・オフ切り替え
+     */
+    async function toggleSound() {
+      state.soundEnabled = !state.soundEnabled;
+      if (state.soundEnabled) {
+        dom.soundOnIcon.classList.remove('hidden');
+        dom.soundOffIcon.classList.add('hidden');
+        await soundFX.ensureInit();
+        await soundFX.playPlace('X');
+      } else {
+        dom.soundOnIcon.classList.add('hidden');
+        dom.soundOffIcon.classList.remove('hidden');
+      }
+    }
+
+    // イベントリスナー登録
+    function bindEvents() {
+      dom.modeAiBtn.addEventListener('click', () => setGameMode('ai'));
+      dom.modePvpBtn.addEventListener('click', () => setGameMode('pvp'));
+
+      dom.orderFirstBtn.addEventListener('click', () => setHumanSide('X'));
+      dom.orderSecondBtn.addEventListener('click', () => setHumanSide('O'));
+
+      dom.diffSmartBtn.addEventListener('click', () => setAiDifficulty('smart'));
+      dom.diffCasualBtn.addEventListener('click', () => setAiDifficulty('casual'));
+
+      dom.btnResetMatch.addEventListener('click', () => {
+        state.scores = { X: 0, O: 0 };
+        startNewRound();
+      });
+
+      dom.btnNextRound.addEventListener('click', () => {
+        startNewRound();
+      });
+
+      dom.btnResetScores.addEventListener('click', () => {
+        state.scores = { X: 0, O: 0 };
+        startNewRound();
+      });
+
+      dom.btnRuleModal.addEventListener('click', () => toggleRuleModal(true));
+      dom.btnCloseRule.addEventListener('click', () => toggleRuleModal(false));
+      dom.btnGotItRule.addEventListener('click', () => toggleRuleModal(false));
+
+      dom.ruleModal.addEventListener('click', (e) => {
+        if (e.target === dom.ruleModal) {
+          toggleRuleModal(false);
+        }
+      });
+
+      document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape' && !dom.ruleModal.classList.contains('hidden')) {
+          toggleRuleModal(false);
+        }
+      });
+
+      dom.btnSoundToggle.addEventListener('click', toggleSound);
+    }
+
+    // 初期化実行
+    window.addEventListener('DOMContentLoaded', () => {
+      bindEvents();
+      startNewRound();
+    });
+  </script>
+</body>
+</html>
